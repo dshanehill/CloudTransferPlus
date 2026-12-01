@@ -5,6 +5,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+  actions: write   # to remove older stored copies
+
 jobs:
   build:
     runs-on: macos-15
@@ -28,4 +32,23 @@ jobs:
         with:
           name: Cloud-Transfer-Plus
           path: Cloud-Transfer-Plus.zip
-          retention-days: 14
+
+      - name: Keep only the latest two builds' stored copies (the newest and the one before it)
+        # Shane, 1 Dec 2026: GitHub's free storage filled with old copies. Keeps the copies from the two newest
+        # builds, whatever their age, and removes older ones. The published app and the code history are untouched.
+        if: always()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const {owner, repo} = context.repo;
+            const all = await github.paginate(github.rest.actions.listArtifactsForRepo, {owner, repo, per_page: 100});
+            const live = all.filter(a => !a.expired && a.workflow_run);
+            const runs = [...new Set(live.sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
+                                         .map(a => a.workflow_run.id))];
+            const keep = new Set(runs.slice(0, 2));
+            for (const a of live) {
+              if (!keep.has(a.workflow_run.id)) {
+                await github.rest.actions.deleteArtifact({owner, repo, artifact_id: a.id});
+                core.info(`Removed an older stored copy: ${a.name} from run ${a.workflow_run.id}`);
+              }
+            }
